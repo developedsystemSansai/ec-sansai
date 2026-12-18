@@ -62,7 +62,7 @@ var body = JSON.stringify(Object.assign({ action: action, origin: window.locatio
         updateProjectStatus:         function(sid,pc,ns,su,note){ return callGAS('updateProjectStatus',        {sessionId:sid, projectCode:pc, newStatus:ns, staffUsername:su, note:note}); },
         verifyProjectDocuments:      function(sid,pc,d,su,note){ return callGAS('verifyProjectDocuments',     {sessionId:sid, projectCode:pc, decision:d, staffUsername:su, note:note}); },
         setProjectType:              function(sid,pc,nt,cu)     { return callGAS('setProjectType',             {sessionId:sid, projectCode:pc, newType:nt, callerUsername:cu}); },
-        sendFullBoardToCommittee:    function(sid,pcs,mid,cu,force) { return callGAS('sendFullBoardToCommittee',  {sessionId:sid, projectCodes:pcs, meetingId:mid||'', callerUsername:cu, force:force===true}); },
+        sendFullBoardToCommittee:    function(sid,pcs,mid,cu,force,fids) { var pl = {sessionId:sid, projectCodes:pcs, meetingId:mid||'', callerUsername:cu, force:force===true}; if (Array.isArray(fids)) pl.fileIds = fids; return callGAS('sendFullBoardToCommittee', pl); },
         promoteToFullBoard:          function(sid,pc,fids,mid,cu,note) { return callGAS('promoteToFullBoard',        {sessionId:sid, projectCode:pc, fileIds:fids||[], meetingId:mid||'', callerUsername:cu, note:note||''}); },
         reviewRevisionByAdmin:       function(sid,pl,su)       { return callGAS('reviewRevisionByAdmin',      {sessionId:sid, payload:pl, staffUsername:su}); },
         submitRevision:              function(pl)               { return callGAS('submitRevision',             {payload:pl}); },
@@ -5099,29 +5099,75 @@ var body = JSON.stringify(Object.assign({ action: action, origin: window.locatio
     </div>
 
     <!-- ส่งโครงการ Full Board ให้กรรมการทุกคนอ่านก่อนประชุม -->
+    <style>
+      #modal-fullboard-send .fb-section { margin-top: 20px; }
+      #modal-fullboard-send .fb-section-head { display:flex; align-items:center; justify-content:space-between; gap:12px; flex-wrap:wrap; margin-bottom:10px; }
+      #modal-fullboard-send .fb-section-title { font-size:14px; font-weight:700; color:var(--navy-main); }
+      #modal-fullboard-send .fb-section-actions { display:flex; gap:8px; }
+      #modal-fullboard-send .fb-group { border:1px solid var(--border,#ddd); border-radius:10px; background:#fff; margin-bottom:10px; overflow:hidden; }
+      #modal-fullboard-send .fb-group-head { display:flex; align-items:center; gap:10px; padding:10px 14px; background:#f6f8fb; border-bottom:1px solid var(--border,#ddd); font-size:13px; }
+      #modal-fullboard-send .fb-group-head strong { white-space:nowrap; }
+      #modal-fullboard-send .fb-group-title { flex:1; min-width:0; color:var(--text-light); overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+      #modal-fullboard-send .fb-group-count { font-size:12px; color:var(--text-light); white-space:nowrap; }
+      #modal-fullboard-send .fb-file-row { display:flex; align-items:flex-start; gap:12px; padding:10px 14px; border-top:1px solid #eef0f3; cursor:pointer; min-height:44px; }
+      #modal-fullboard-send .fb-group-head + .fb-file-row { border-top:0; }
+      #modal-fullboard-send .fb-file-row:hover { background:#f9fafc; }
+      #modal-fullboard-send .fb-file-row.is-off .fb-file-name { color:var(--text-light); }
+      #modal-fullboard-send .fb-file-row input[type=checkbox] { width:18px; height:18px; margin-top:2px; flex:none; accent-color:var(--navy-main); }
+      #modal-fullboard-send .fb-file-row input[type=checkbox]:focus-visible { outline:2px solid var(--navy-main); outline-offset:2px; }
+      #modal-fullboard-send .fb-file-ico { font-size:22px; line-height:1; flex:none; }
+      #modal-fullboard-send .fb-file-main { flex:1; min-width:0; }
+      #modal-fullboard-send .fb-file-name { font-size:13px; font-weight:600; word-break:break-all; }
+      #modal-fullboard-send .fb-file-meta { display:flex; flex-wrap:wrap; gap:4px 12px; margin-top:3px; font-size:12px; color:var(--text-light); }
+      #modal-fullboard-send .fb-tag { display:inline-block; padding:1px 8px; border-radius:20px; font-size:11px; font-weight:600; }
+      #modal-fullboard-send .fb-tag-old { background:#fff3cd; color:#7a5b00; }
+      #modal-fullboard-send .fb-tag-fix { background:#e8f0fe; color:#1a5fb4; }
+      #modal-fullboard-send .fb-empty { padding:16px 14px; font-size:13px; color:var(--text-light); }
+      #modal-fullboard-send .fb-opts { margin-top:20px; padding-top:16px; border-top:1px solid var(--border,#ddd); }
+      #modal-fullboard-send .fb-modal-footer { display:flex; align-items:center; justify-content:space-between; gap:12px; flex-wrap:wrap; }
+      #modal-fullboard-send .fb-footer-btns { display:flex; gap:10px; margin-left:auto; }
+      #modal-fullboard-send .fb-summary { font-size:13px; color:var(--text-light); }
+      #modal-fullboard-send .fb-summary b { color:var(--navy-main); }
+    </style>
     <div class="modal-overlay" id="modal-fullboard-send" onclick="if(event.target===this)closeModal('modal-fullboard-send')">
-      <div class="modal" style="max-width:560px">
+      <div class="modal" style="max-width:640px" role="dialog" aria-labelledby="fb-modal-title">
         <div class="modal-header">
-          <h3><i class="ti ti-send" aria-hidden="true"></i> ส่งโครงการ Full Board ให้กรรมการอ่าน</h3>
-          <button class="modal-close" onclick="closeModal('modal-fullboard-send')"><i class="ti ti-x" aria-hidden="true"></i></button>
+          <h3 id="fb-modal-title"><i class="ti ti-send" aria-hidden="true"></i> ส่งโครงการ Full Board ให้กรรมการอ่าน</h3>
+          <button class="modal-close" aria-label="ปิด" onclick="closeModal('modal-fullboard-send')"><i class="ti ti-x" aria-hidden="true"></i></button>
         </div>
         <div class="modal-body">
-          <div style="font-size:13px;color:var(--text-light);margin-bottom:6px"><i class="ti ti-clipboard-list" aria-hidden="true"></i> โครงการที่จะส่ง (<span id="fb-count">0</span>):</div>
-          <div id="fb-list" style="max-height:160px;overflow:auto;border:1px solid var(--border,#ddd);border-radius:8px;padding:8px 10px;font-size:13px;margin-bottom:14px"></div>
           <div class="field-group">
             <label for="fb-meeting"><i class="ti ti-calendar-event" aria-hidden="true"></i> การประชุม</label>
             <select id="fb-meeting" class="form-control"><option value="">ใกล้ที่สุดที่ยังไม่เสร็จสิ้น (อัตโนมัติ)</option></select>
           </div>
-          <label style="display:flex;gap:8px;align-items:flex-start;font-size:13px;margin-top:10px;cursor:pointer">
-            <input type="checkbox" id="fb-force" style="margin-top:3px">
-            <span><i class="ti ti-refresh" aria-hidden="true"></i> ส่งซ้ำแม้กรรมการบางท่านเคยได้รับแล้ว<br><small style="color:var(--text-light)">ปกติระบบจะข้ามคนที่ได้รับแล้ว และลองส่งใหม่เฉพาะคนที่อีเมลล้มเหลว</small></span>
-          </label>
-          <div style="font-size:12px;color:var(--text-light);margin-top:10px"><i class="ti ti-users" aria-hidden="true"></i> ส่งถึงกรรมการที่ใช้งานอยู่ทุกคน ทางอีเมล แจ้งเตือนในระบบ และ LINE (เฉพาะที่ผูกบัญชี)</div>
-          <div id="fb-result" style="margin-top:12px;font-size:13px"></div>
+
+          <div class="fb-section">
+            <div class="fb-section-head">
+              <span class="fb-section-title"><i class="ti ti-paperclip" aria-hidden="true"></i> เลือกไฟล์ที่จะส่ง <span style="font-weight:400;color:var(--text-light)">(โครงการ <span id="fb-count">0</span>)</span></span>
+              <span class="fb-section-actions">
+                <button type="button" class="btn btn-outline btn-sm" onclick="fbToggleAll(true)"><i class="ti ti-checks" aria-hidden="true"></i> เลือกทั้งหมด</button>
+                <button type="button" class="btn btn-outline btn-sm" onclick="fbToggleAll(false)"><i class="ti ti-square-off" aria-hidden="true"></i> ไม่เลือก</button>
+              </span>
+            </div>
+            <div id="fb-files"></div>
+            <div style="font-size:12px;color:var(--text-light);margin-top:6px">ระบบติ๊กไว้ให้เฉพาะไฟล์ล่าสุดของแต่ละประเภท ไฟล์ที่ไม่ได้ติ๊กจะไม่ถูกส่งลิงก์ให้กรรมการ</div>
+          </div>
+
+          <div class="fb-opts">
+            <label style="display:flex;gap:10px;align-items:flex-start;font-size:13px;cursor:pointer">
+              <input type="checkbox" id="fb-force" style="margin-top:3px;width:18px;height:18px;flex:none">
+              <span><i class="ti ti-refresh" aria-hidden="true"></i> ส่งซ้ำแม้กรรมการบางท่านเคยได้รับแล้ว<br><small style="color:var(--text-light)">ปกติระบบข้ามคนที่ได้รับแล้ว ถ้าเปลี่ยนชุดไฟล์และต้องการให้ทุกคนได้รับชุดใหม่ ให้ติ๊กช่องนี้</small></span>
+            </label>
+            <div style="font-size:12px;color:var(--text-light);margin-top:12px"><i class="ti ti-users" aria-hidden="true"></i> ส่งถึงกรรมการที่ใช้งานอยู่ทุกคน ทางอีเมล แจ้งเตือนในระบบ และ LINE (เฉพาะที่ผูกบัญชี)</div>
+          </div>
+          <div id="fb-result" style="margin-top:16px;font-size:13px"></div>
         </div>
-        <div class="modal-footer">
-          <button class="btn btn-outline" onclick="closeModal('modal-fullboard-send')">ปิด</button>
-          <button class="btn btn-primary" id="fb-send-btn" onclick="doSendFullBoard()"><i class="ti ti-send" aria-hidden="true"></i> ส่งให้กรรมการ</button>
+        <div class="modal-footer fb-modal-footer">
+          <span class="fb-summary" id="fb-summary" aria-live="polite"></span>
+          <span class="fb-footer-btns">
+            <button class="btn btn-outline" onclick="closeModal('modal-fullboard-send')">ปิด</button>
+            <button class="btn btn-primary" id="fb-send-btn" onclick="doSendFullBoard()"><i class="ti ti-send" aria-hidden="true"></i> ส่งให้กรรมการ</button>
+          </span>
         </div>
       </div>
     </div>
@@ -12152,6 +12198,8 @@ function showPage(page) {
     var _fbCodes = [];
     var _fbSending = false;
 
+    var _fbFilesLoaded = false;
+
     function openFullBoardSendModal(code) {
       var list = S.staffProjects || [];
       if (code) {
@@ -12168,14 +12216,12 @@ function showPage(page) {
       if (!_fbCodes.length) { showToast('ไม่พบโครงการ Full Board ที่รอส่ง', 'warning'); return; }
 
       document.getElementById('fb-count').textContent = _fbCodes.length;
-      document.getElementById('fb-list').innerHTML = _fbCodes.map(function(c) {
-        var p = list.find(function(x) { return x.project_code === c; }) || {};
-        return '<div><strong>' + esc(c) + '</strong> ' + esc(p.title_th || '') + '</div>';
-      }).join('');
       document.getElementById('fb-result').innerHTML = '';
       document.getElementById('fb-force').checked = false;
       var btn = document.getElementById('fb-send-btn');
-      btn.disabled = false; btn.innerHTML = '<i class="ti ti-send" aria-hidden="true"></i> ส่งให้กรรมการ';
+      btn.disabled = true; btn.innerHTML = '<i class="ti ti-send" aria-hidden="true"></i> ส่งให้กรรมการ';
+      _fbFilesLoaded = false;
+      fbLoadFiles_(list);
 
       var sel = document.getElementById('fb-meeting');
       sel.innerHTML = '<option value="">ใกล้ที่สุดที่ยังไม่เสร็จสิ้น (อัตโนมัติ)</option>';
@@ -12198,10 +12244,125 @@ function showPage(page) {
       openModal('modal-fullboard-send');
     }
 
+    /** โหลดไฟล์ของทุกโครงการที่จะส่ง แล้วแสดงเป็นกลุ่มให้ติ๊กเลือก */
+    function fbLoadFiles_(list) {
+      var box = document.getElementById('fb-files');
+      box.innerHTML = '<div class="fb-empty"><span class="spin-sm dark" style="width:12px;height:12px;display:inline-block;vertical-align:-2px;margin-right:6px"></span>กำลังโหลดไฟล์...</div>';
+      fbUpdateSummary();
+      var codes = _fbCodes.slice(), results = {}, pending = codes.length;
+      codes.forEach(function(c) {
+        google.script.run
+          .withSuccessHandler(function(res) {
+            results[c] = (res && res.success) ? (res.data || []).filter(function(f) { return f.file_id; }) : null;
+            if (--pending === 0) fbRenderFiles_(codes, results, list);
+          })
+          .withFailureHandler(function() {
+            results[c] = null;
+            if (--pending === 0) fbRenderFiles_(codes, results, list);
+          })
+          .getUploadedFiles(S.user.sessionId, c, S.user.username);
+      });
+    }
+
+    /** ไฟล์ล่าสุดของแต่ละประเภท (file_type) ที่จะติ๊กไว้ให้ — ประเภท 'other' ติ๊กทั้งหมด */
+    function fbLatestIds_(files) {
+      var best = {};
+      files.forEach(function(f) {
+        var t = f.file_type || 'other';
+        if (t === 'other') return;
+        var d = Date.parse(f.uploaded_date) || 0;
+        if (!best[t] || d >= best[t].d) best[t] = { d: d, id: f.file_id };
+      });
+      var on = {};
+      files.forEach(function(f) {
+        var t = f.file_type || 'other';
+        on[f.file_id] = (t === 'other') || (best[t] && best[t].id === f.file_id);
+      });
+      return on;
+    }
+
+    function fbRenderFiles_(codes, results, list) {
+      var box = document.getElementById('fb-files');
+      var btn = document.getElementById('fb-send-btn');
+      var html = '', multi = codes.length > 1;
+      codes.forEach(function(c) {
+        var files = results[c];
+        var p = list.find(function(x) { return x.project_code === c; }) || {};
+        var head = '<div class="fb-group-head"><strong>' + esc(c) + '</strong><span class="fb-group-title">' + esc(p.title_th || '') + '</span><span class="fb-group-count" data-fb-gcount="' + esc(c) + '"></span></div>';
+        var body;
+        if (files === null) {
+          body = '<div class="fb-empty"><i class="ti ti-alert-triangle" aria-hidden="true"></i> โหลดไฟล์ไม่สำเร็จ ปิดแล้วเปิดใหม่เพื่อลองอีกครั้ง</div>';
+        } else if (!files.length) {
+          body = '<div class="fb-empty">ยังไม่มีไฟล์ในโครงการนี้ กรรมการจะดูเอกสารในระบบ</div>';
+        } else {
+          var on = fbLatestIds_(files);
+          files.sort(function(a, b) { return (Date.parse(b.uploaded_date) || 0) - (Date.parse(a.uploaded_date) || 0); });
+          body = files.map(function(f) {
+            var typeLabel = (typeof VF_TYPE_LABEL !== 'undefined' && VF_TYPE_LABEL[f.file_type || 'other']) || f.file_type || '';
+            var ext = String(f.file_name || '').split('.').pop().toLowerCase();
+            var ico = ext === 'pdf' ? '#d93025' : (ext === 'doc' || ext === 'docx') ? '#1a5fb4' : (ext === 'xls' || ext === 'xlsx') ? '#2d8a52' : (['jpg','jpeg','png','gif'].indexOf(ext) !== -1) ? '#7b3fa0' : '#666';
+            var d = Date.parse(f.uploaded_date);
+            var ds = d ? new Date(d).toLocaleDateString('th-TH', {day:'numeric', month:'short', year:'2-digit'}) : '';
+            var isFix = /_fix\d+$/.test(f.project_code || '');
+            var checked = on[f.file_id];
+            return '<label class="fb-file-row' + (checked ? '' : ' is-off') + '">'
+              + '<input type="checkbox" class="fb-chk" data-code="' + esc(c) + '" value="' + esc(f.file_id) + '"' + (checked ? ' checked' : '') + ' onchange="fbOnChange(this)">'
+              + '<span class="fb-file-ico" style="color:' + ico + '">' + vfFileIcon_(f.file_name) + '</span>'
+              + '<span class="fb-file-main"><span class="fb-file-name">' + esc(f.file_name || '-') + '</span>'
+              + '<span class="fb-file-meta">'
+              + (typeLabel ? '<span><i class="ti ti-tag" aria-hidden="true"></i> ' + esc(typeLabel) + '</span>' : '')
+              + (ds ? '<span><i class="ti ti-calendar" aria-hidden="true"></i> ' + esc(ds) + '</span>' : '')
+              + (f.file_size ? '<span>' + formatFileSize(parseInt(f.file_size)) + '</span>' : '')
+              + (isFix ? '<span class="fb-tag fb-tag-fix">รอบแก้ไข ' + esc(f.project_code.replace(/^.*_fix/, '#')) + '</span>' : '')
+              + (checked ? '' : '<span class="fb-tag fb-tag-old">มีไฟล์ใหม่กว่าในประเภทเดียวกัน</span>')
+              + '</span></span></label>';
+          }).join('');
+        }
+        html += '<div class="fb-group">' + (multi ? head : '') + body + '</div>';
+      });
+      box.innerHTML = html;
+      _fbFilesLoaded = true;
+      btn.disabled = false;
+      fbUpdateSummary();
+    }
+
+    function fbOnChange(inp) {
+      var row = inp.closest('.fb-file-row');
+      if (row) row.classList.toggle('is-off', !inp.checked);
+      fbUpdateSummary();
+    }
+
+    function fbToggleAll(on) {
+      document.querySelectorAll('#fb-files .fb-chk').forEach(function(c) {
+        c.checked = on;
+        var row = c.closest('.fb-file-row');
+        if (row) row.classList.toggle('is-off', !on);
+      });
+      fbUpdateSummary();
+    }
+
+    function fbUpdateSummary() {
+      var all = document.querySelectorAll('#fb-files .fb-chk');
+      var n = document.querySelectorAll('#fb-files .fb-chk:checked').length;
+      var el = document.getElementById('fb-summary');
+      if (el) el.innerHTML = all.length ? 'เลือก <b>' + n + '</b> จาก ' + all.length + ' ไฟล์' : '';
+      _fbCodes.forEach(function(c) {
+        var g = document.querySelector('[data-fb-gcount="' + c + '"]');
+        if (!g) return;
+        var a = document.querySelectorAll('#fb-files .fb-chk[data-code="' + c + '"]');
+        var k = document.querySelectorAll('#fb-files .fb-chk[data-code="' + c + '"]:checked');
+        g.textContent = a.length ? k.length + '/' + a.length + ' ไฟล์' : '';
+      });
+    }
+
     function doSendFullBoard() {
       if (_fbSending || !_fbCodes.length) return;
+      if (!_fbFilesLoaded) { showToast('กำลังโหลดรายการไฟล์ กรุณารอสักครู่', 'warning'); return; }
       var meetingId = document.getElementById('fb-meeting').value;
       var force = document.getElementById('fb-force').checked;
+      var fileIds = Array.prototype.map.call(document.querySelectorAll('#fb-files .fb-chk:checked'), function(c) { return c.value; });
+      var totalFiles = document.querySelectorAll('#fb-files .fb-chk').length;
+      if (totalFiles && !fileIds.length && !confirm('ยังไม่ได้เลือกไฟล์ใดเลย ต้องการส่งโดยไม่แนบไฟล์หรือไม่?')) return;
       var btn = document.getElementById('fb-send-btn');
       var out = document.getElementById('fb-result');
       var chunks = [];
@@ -12222,7 +12383,7 @@ function showPage(page) {
             next(k + 1);
           })
           .withFailureHandler(function(e) { errMsg = (e && e.message) || 'เกิดข้อผิดพลาด'; finish(); })
-          .sendFullBoardToCommittee(S.user.sessionId, chunks[k], meetingId, S.user.username, force);
+          .sendFullBoardToCommittee(S.user.sessionId, chunks[k], meetingId, S.user.username, force, fileIds);
       }
 
       function finish() {
@@ -12240,7 +12401,7 @@ function showPage(page) {
             line += '<span style="color:#b71c1c">' + esc(r.message || 'ส่งไม่สำเร็จ') + '</span>';
           } else {
             line = line.replace('<strong>', '<i class="ti ti-circle-check ti-ok" aria-hidden="true"></i> <strong>');
-            line += '<i class="ti ti-mail" aria-hidden="true"></i> ' + (r.emailed || 0) + ' &nbsp;<i class="ti ti-brand-line" aria-hidden="true"></i> ' + (r.lineSent || 0) + ' &nbsp;<i class="ti ti-users" aria-hidden="true"></i> ' + (r.committees || 0) + ' ท่าน';
+            line += '<i class="ti ti-mail" aria-hidden="true"></i> ' + (r.emailed || 0) + ' &nbsp;<i class="ti ti-brand-line" aria-hidden="true"></i> ' + (r.lineSent || 0) + ' &nbsp;<i class="ti ti-users" aria-hidden="true"></i> ' + (r.committees || 0) + ' ท่าน &nbsp;<i class="ti ti-paperclip" aria-hidden="true"></i> ' + (r.fileCount || 0) + ' ไฟล์';
             if (r.skippedAlreadySent) line += ' &nbsp;<i class="ti ti-player-skip-forward" aria-hidden="true"></i> ข้าม (เคยส่งแล้ว) ' + r.skippedAlreadySent;
             if (r.noEmail && r.noEmail.length) line += '<br><small style="color:#856404"><i class="ti ti-mail-off" aria-hidden="true"></i> ไม่มีอีเมล: ' + esc(r.noEmail.join(', ')) + '</small>';
             if (r.failed && r.failed.length) line += '<br><small style="color:#b71c1c"><i class="ti ti-circle-x" aria-hidden="true"></i> ส่งอีเมลไม่สำเร็จ: ' + esc(r.failed.join(', ')) + ' (กดส่งอีกครั้งเพื่อลองใหม่)</small>';
